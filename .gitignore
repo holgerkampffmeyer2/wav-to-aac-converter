@@ -1,13 +1,27 @@
-# Source files
+# Source / audio files (common music formats)
 *.wav
-*.flac
-*.ogg
-*.mp3
+*.aif
 *.aiff
-
-# Encoded results
+*.aifc
+*.flac
+*.mp3
 *.m4a
 *.aac
+*.ogg
+*.oga
+*.opus
+*.wma
+*.m4b
+*.m4p
+*.alac
+*.ape
+*.wv
+*.caf
+*.mp2
+*.mpga
+*.mka
+*.mid
+*.midi
 
 # Cover art (except in assets/)
 *.jpg

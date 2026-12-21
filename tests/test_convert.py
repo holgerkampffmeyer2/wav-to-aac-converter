@@ -566,9 +566,9 @@ class TestConfigFeatures(unittest.TestCase):
                 "mode": "fast",
                 "target_tp": -0.5,
                 "max_retries": 2,
-                "risk_threshold_db": -2.0,
-                "reserve_aac_db": 2.5,
-                "reserve_mp3_db": 1.5,
+                "risk_threshold_db": 0.0,
+                "reserve_aac_db": 0.0,
+                "reserve_mp3_db": 0.0,
             },
             "metadata": {
                 "enabled": True,
@@ -2977,12 +2977,21 @@ class TestComputeLoudnessGain(unittest.TestCase):
         self.assertFalse(risk)
         self.assertAlmostEqual(gain, 0.0, places=3)
 
-    def test_risky_source_fast_uses_reserve(self):
-        """Risky sources get a per-codec reserve in fast mode."""
+    def test_risky_source_fast_uses_reserve_when_configured(self):
+        """Risky sources get a per-codec reserve in fast mode when reserve is configured."""
         from src.convert import compute_loudness_gain
         gain, risk = compute_loudness_gain(-0.5, 'm4a', dict(self.CONFIG), 'fast')
         self.assertTrue(risk)
         self.assertAlmostEqual(gain, -2.5, places=3)
+
+    def test_risky_source_fast_no_reserve_by_default(self):
+        """With default reserve 0.0, fast mode preserves loudness (no extra attenuation)."""
+        from src.convert import compute_loudness_gain
+        cfg = {'loudness': {'mode': 'fast', 'target_tp': -0.5, 'risk_threshold_db': 0.0,
+                            'reserve_aac_db': 0.0, 'reserve_mp3_db': 0.0}}
+        gain, risk = compute_loudness_gain(1.5, 'm4a', cfg, 'fast')
+        self.assertTrue(risk)
+        self.assertAlmostEqual(gain, -1.6, places=3)  # legacy base gain only
 
     def test_risky_source_verify_keeps_legacy_gain(self):
         """verify mode corrects via measurement, not a reserve."""

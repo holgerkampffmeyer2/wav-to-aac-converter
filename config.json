@@ -11,16 +11,28 @@
     "mode": "fast",
     "target_tp": -0.5,
     "max_retries": 2,
-    "risk_threshold_db": -2.0,
-    "reserve_aac_db": 2.5,
-    "reserve_mp3_db": 1.5
+    "risk_threshold_db": 0.0,
+    "reserve_aac_db": 0.0,
+    "reserve_mp3_db": 0.0
   },
   "metadata": {
     "enabled": true,
     "offline": false,
-    "sources": ["soundcloud", "itunes", "deezer", "bandcamp", "musicbrainz"],
+    "sources": [
+      "soundcloud",
+      "itunes",
+      "deezer",
+      "bandcamp",
+      "musicbrainz"
+    ],
     "fallback_to_filename": true,
-    "enrich_tags": ["label", "genre", "album", "year", "track_number"],
+    "enrich_tags": [
+      "label",
+      "genre",
+      "album",
+      "year",
+      "track_number"
+    ],
     "label_source_tag": "label",
     "soundcloud_pages": 2
   }

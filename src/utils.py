@@ -89,7 +89,8 @@ def run_cmd(cmd: str, capture_output: bool = True, timeout: int = ENCODE_TIMEOUT
     """Run shell command and return output."""
     try:
         result = subprocess.run(
-            cmd, shell=True, capture_output=capture_output, text=True, timeout=timeout
+            cmd, shell=True, capture_output=capture_output, text=True,
+            errors='replace', timeout=timeout
         )
         return result.returncode == 0, result.stdout, result.stderr
     except subprocess.TimeoutExpired:
@@ -135,9 +136,9 @@ def load_config() -> Dict[str, Any]:
             "mode": "fast",
             "target_tp": -0.5,
             "max_retries": 2,
-            "risk_threshold_db": -2.0,
-            "reserve_aac_db": 2.5,
-            "reserve_mp3_db": 1.5
+            "risk_threshold_db": 0.0,
+            "reserve_aac_db": 0.0,
+            "reserve_mp3_db": 0.0
         },
         "metadata": {
             "enabled": True,
@@ -609,7 +610,7 @@ def fetch_url(url: str, timeout: int = DEFAULT_TIMEOUT, headers: Optional[Dict[s
     if headers:
         default_headers.update(headers)
     
-    curl_cmd = ['curl', '-sL']
+    curl_cmd = ['curl', '-sL', '--compressed']
     
     for key, value in default_headers.items():
         curl_cmd.extend(['-H', f'{key}: "{value}"'])

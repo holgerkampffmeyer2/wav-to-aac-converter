@@ -132,18 +132,20 @@ def compute_loudness_gain(input_tp: float, fmt: str, config: Dict[str, Any],
       (near/over 0 dBFS), i.e. lossy codecs may overshoot the output peak.
     - In ``fast`` mode a per-codec reserve gain is subtracted on the risky path
       (no guarantee) so a warning can be emitted instead of silent clipping.
+      Reserve defaults to 0.0 to preserve loudness; set reserve_*_db > 0 for
+      conservative headroom.
     - ``verify``/``off`` modes keep the legacy ``input_tp``-based gain; verify
       additionally corrects the output in a measure loop.
     """
     loudness_cfg = config.get('loudness', {}) or {}
     actual_mode = mode or config.get('loudness_mode') or loudness_cfg.get('mode', 'fast')
-    risk_threshold = float(loudness_cfg.get('risk_threshold_db', -2.0))
+    risk_threshold = float(loudness_cfg.get('risk_threshold_db', 0.0))
     reserve_key = 'reserve_aac_db' if fmt == 'm4a' else 'reserve_mp3_db'
     reserve = float(loudness_cfg.get(reserve_key, 0.0))
 
     risk = input_tp > risk_threshold
     base_gain = min(0, -0.1 - input_tp)
-    gain_db = (base_gain - reserve) if (actual_mode == 'fast' and risk) else base_gain
+    gain_db = (base_gain - reserve) if (actual_mode == 'fast' and risk and reserve > 0) else base_gain
     return gain_db, risk
 
 
