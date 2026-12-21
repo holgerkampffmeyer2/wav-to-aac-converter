@@ -48,7 +48,7 @@ from .cover_art import (
 )
 
 
-def save_result_json(wav_path: str, metadata: Dict[str, Any], loudness: Optional[Dict[str, Any]], output_name: str, success: bool, has_cover: bool = False, fmt: str = 'mp3', warning: str = ''):
+def save_result_json(wav_path: str, metadata: Dict[str, Any], loudness: Optional[Dict[str, Any]], output_name: str, success: bool, has_cover: bool = False, fmt: str = 'mp3', warning: str = '', cover_source: Optional[str] = None):
     """Save conversion result to JSON."""
     import json
     from pathlib import Path
@@ -65,6 +65,8 @@ def save_result_json(wav_path: str, metadata: Dict[str, Any], loudness: Optional
         result["loudness"] = loudness
     if warning:
         result["warning"] = warning
+    if cover_source:
+        result["cover_source"] = cover_source
     
     # Store JSON next to the source WAV rather than next to the output name
     # (or next to whatever the cwd happens to be). This is stable when the
@@ -74,6 +76,26 @@ def save_result_json(wav_path: str, metadata: Dict[str, Any], loudness: Optional
     json_path = wav_dir / f'{out_stem}.{fmt}.json'
     with open(json_path, 'w') as f:
         json.dump(result, f, indent=2)
+
+
+def load_result_json(wav_path: str, output_name: str, fmt: str) -> Optional[Dict[str, Any]]:
+    """Load a previous conversion result JSON if available."""
+    import json
+    from pathlib import Path
+
+    wav_dir = Path(wav_path).parent if wav_path else Path(output_name).parent
+    out_stem = Path(output_name).stem
+    json_path = wav_dir / f'{out_stem}.{fmt}.json'
+    if not json_path.exists():
+        return None
+    try:
+        with open(json_path, 'r') as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            return data
+    except Exception as e:
+        logger.debug(f"  Could not read cached result {json_path}: {e}")
+    return None
 
 
 def verify_output(output_path: str, fmt: str) -> Tuple[bool, Dict[str, Any]]:
@@ -137,7 +159,7 @@ def _prepare_output_paths(wav_path: str, original_wav_path: str, fmt: str) -> Tu
     return base_name, temp_cover, temp_output, output_name
 
 
-def _analyze_loudness_and_gain(wav_path: str, fmt: str, config: Dict[str, Any]) -> Tuple[Dict[str, Any], float, float, bool, float, int]:
+def _analyze_loudness_and_gain(wav_path: str, fmt: str, config: Dict[str, Any]) -> Tuple[Dict[str, Any], float, int, float, str, float, bool]:
     """Analyze loudness and compute gain."""
     loudness = analyze_loudness(wav_path)
     if not loudness:
@@ -225,7 +247,8 @@ def _handle_cover_embedding(cover_source: Optional[str], temp_cover: str, embed_
 def _verify_and_finalize(output_name: str, fmt: str, temp_dir: Optional[str],
                           original_wav_path: str, metadata: Dict[str, str],
                           loudness: Dict[str, Any], risk: bool, loudness_mode: str,
-                          target_tp: float, input_tp: float, config: Dict[str, Any]) -> Tuple[bool, Optional[str]]:
+                          target_tp: float, input_tp: float, config: Dict[str, Any],
+                          cover_source: Optional[str] = None) -> Tuple[bool, Optional[str]]:
     """Verify output and finalize."""
     valid, result = verify_output(output_name, fmt)
     info = result if isinstance(result, dict) else {}
@@ -239,12 +262,13 @@ def _verify_and_finalize(output_name: str, fmt: str, temp_dir: Optional[str],
                     f"(Quell-TP {input_tp:.2f} dBTP) — Quelle liegt nahe/über 0 dBFS und überschwingt "
                     f"im {fmt.upper()}-Codec; für garantierten Peak: --loudness verify"
                 )
+        save_result_json(original_wav_path, metadata, loudness, output_name, True, bool(info.get('cover')), fmt, cover_source=cover_source)
         if temp_dir and Path(temp_dir).exists():
             shutil.rmtree(temp_dir, ignore_errors=True)
         return True, output_name
     else:
         logger.error(f"  FAIL: Verification failed - {result}")
-        save_result_json(original_wav_path, metadata, loudness, output_name, False, bool(info.get('cover')), fmt)
+        save_result_json(original_wav_path, metadata, loudness, output_name, False, bool(info.get('cover')), fmt, cover_source=cover_source)
         return False, None
 
 
@@ -278,19 +302,48 @@ def convert_file(wav_path: str, fmt: str = 'mp3', embed_cover: bool = True, conf
         # Analyze loudness and compute gain
         loudness, target_tp, max_retries, input_tp, loudness_mode, gain_db, risk = _analyze_loudness_and_gain(wav_path, fmt, config)
         
-        # Get metadata and cover
-        metadata, cover_source = enrich_and_search_cover(wav_path, base_name, config, original_wav_path)
+        # Get metadata and cover (reuse cached result when available to avoid repeated online lookups)
+        cached = load_result_json(original_wav_path, output_name, fmt)
+        cached_metadata = (cached or {}).get('metadata') if isinstance(cached, dict) else None
+        cached_cover_source = (cached or {}).get('cover_source') if isinstance(cached, dict) else None
+        metadata = None
+        cover_source = None
+        if cached_metadata and isinstance(cached_metadata, dict) and cached_metadata.get('artist') and cached_metadata.get('title'):
+            metadata = {k: v for k, v in cached_metadata.items() if isinstance(v, str)}
+            cover_source = cached_cover_source
+            # Reuse online URL or existing local path; stale temp paths are ignored.
+            if cover_source and not (str(cover_source).startswith('http') or Path(str(cover_source)).exists()):
+                cover_source = None
+            if not cover_source:
+                # Local-only cover lookup (embedded/local file) without online research.
+                from .cover_art import _find_cover
+                cover_source = _find_cover(wav_path, metadata.get('artist', ''), metadata.get('title', ''), original_wav_path, offline=True, config=config)
+            logger.info("  Metadata/Cover: using cached result (skipping online research)")
+        elif Path(output_name).exists():
+            # Reuse metadata from existing output (e.g. re-run with --loudness verify) to avoid online research.
+            existing = extract_metadata(output_name)
+            existing = {k: v for k, v in (existing or {}).items() if isinstance(v, str) and v}
+            if existing.get('artist') and existing.get('title'):
+                metadata = existing
+                from .cover_art import _find_cover
+                # Prefer embedded cover from existing output, then local/embedded from source (offline only).
+                cover_source = _find_cover(output_name, metadata.get('artist', ''), metadata.get('title', ''), original_wav_path, offline=True, config=config)
+                if not cover_source:
+                    cover_source = _find_cover(wav_path, metadata.get('artist', ''), metadata.get('title', ''), original_wav_path, offline=True, config=config)
+                logger.info("  Metadata/Cover: using existing output metadata (skipping online research)")
+        if not metadata:
+            metadata, cover_source = enrich_and_search_cover(wav_path, base_name, config, original_wav_path)
+            metadata = {k: v for k, v in metadata.items() if isinstance(v, str)}
         search_artist = metadata.get('artist', '')
         search_title = metadata.get('title', '')
         logger.info(f"  Metadata: {search_artist} – {search_title}")
-        metadata = {k: v for k, v in metadata.items() if isinstance(v, str)}
         
         # Encode with optional loudness verification
         success, gain_db = _encode_with_verification(wav_path, temp_output, metadata, gain_db, fmt, loudness_mode, target_tp, max_retries)
         
         if not success:
             logger.error(f"  Encoding failed")
-            save_result_json(original_wav_path, metadata, loudness, output_name, False, False, fmt)
+            save_result_json(original_wav_path, metadata, loudness, output_name, False, False, fmt, cover_source=cover_source)
             for f in [temp_output, temp_cover]:
                 if f and Path(f).exists():
                     os.remove(f)
@@ -300,7 +353,7 @@ def convert_file(wav_path: str, fmt: str = 'mp3', embed_cover: bool = True, conf
         _handle_cover_embedding(cover_source, temp_cover, embed_cover, fmt, temp_output, output_name)
         
         # Verify and finalize
-        return _verify_and_finalize(output_name, fmt, temp_dir, original_wav_path, metadata, loudness, risk, loudness_mode, target_tp, input_tp, config)
+        return _verify_and_finalize(output_name, fmt, temp_dir, original_wav_path, metadata, loudness, risk, loudness_mode, target_tp, input_tp, config, cover_source=cover_source)
             
     except Exception as e:
         logger.error(f"  Conversion error: {e}")
